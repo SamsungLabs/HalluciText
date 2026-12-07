@@ -1,0 +1,174 @@
+--- a/paddlex/inference/models/text_recognition/processors.py
++++ b/paddlex/inference/models/text_recognition/processors.py
+@@ -129,13 +129,14 @@
+         """add_special_char"""
+         return character_list
+ 
+-    def get_word_info(self, text, selection):
++    def get_word_info(self, text, selection, conf_list=None):
+         """
+         Group the decoded characters and record the corresponding decoded positions.
+ 
+         Args:
+             text: the decoded text
+             selection: the bool array that identifies which columns of features are decoded as non-separated characters
++        conf_list: list of confidence values for each character
+         Returns:
+             word_list: list of the grouped words
+             word_col_list: list of decoding positions corresponding to each character in the grouped word
+@@ -143,12 +144,15 @@
+                         - 'cn': continuous chinese characters (e.g., 你好啊)
+                         - 'en&num': continuous english characters (e.g., hello), number (e.g., 123, 1.123), or mixed of them connected by '-' (e.g., VGG-16)
+                         The remaining characters in text are treated as separators between groups (e.g., space, '(', ')', etc.).
++            word_conf_list: list of confidence values corresponding to each character in the grouped word (if conf_list is provided)
+         """
+         state = None
+         word_content = []
+         word_col_content = []
++        word_conf_content = []
+         word_list = []
+         word_col_list = []
++        word_conf_list = []
+         state_list = []
+         valid_col = np.where(selection == True)[0]
+ 
+@@ -177,20 +181,30 @@
+                 if len(word_content) != 0:
+                     word_list.append(word_content)
+                     word_col_list.append(word_col_content)
++                    if conf_list is not None:
++                        word_conf_list.append(word_conf_content)
+                     state_list.append(state)
+                     word_content = []
+                     word_col_content = []
++                    word_conf_content = []
+                 state = c_state
+ 
+             word_content.append(char)
+             word_col_content.append(int(valid_col[c_i]))
++            if conf_list is not None:
++                word_conf_content.append(conf_list[c_i])
+ 
+         if len(word_content) != 0:
+             word_list.append(word_content)
+             word_col_list.append(word_col_content)
++            if conf_list is not None:
++                word_conf_list.append(word_conf_content)
+             state_list.append(state)
+ 
+-        return word_list, word_col_list, state_list
++        if conf_list is not None:
++            return word_list, word_col_list, state_list, word_conf_list
++        else:
++            return word_list, word_col_list, state_list
+ 
+     def decode(
+         self,
+@@ -221,13 +235,17 @@
+                 conf_list = [0]
+ 
+             text = "".join(char_list)
++            if text_prob is not None:
++                text_conf_list = text_prob[batch_idx][selection]
++            else:
++                text_conf_list = []
+ 
+             if self.reverse:  # for arabic rec
+                 text = self.pred_reverse(text)
+ 
+             if return_word_box:
+-                word_list, word_col_list, state_list = self.get_word_info(
+-                    text, selection
++                word_list, word_col_list, state_list, word_conf_list = self.get_word_info(
++                    text, selection, text_conf_list
+                 )
+                 result_list.append(
+                     (
+@@ -238,6 +256,7 @@
+                             word_list,
+                             word_col_list,
+                             state_list,
++                            word_conf_list,
+                         ],
+                     )
+                 )
+--- a/paddlex/inference/pipelines/components/common/cal_ocr_word_box.py
++++ b/paddlex/inference/pipelines/components/common/cal_ocr_word_box.py
+@@ -31,7 +31,7 @@
+ def cal_ocr_word_box(rec_str, box, rec_word_info):
+     """Calculate the detection frame for each word based on the results of recognition and detection of ocr"""
+     is_vertical = is_vertical_text(box)
+-    col_num, word_list, word_col_list, state_list = rec_word_info
++    col_num, word_list, word_col_list, state_list, word_conf_list = rec_word_info
+     box = box.tolist()
+     bbox_x_start = box[0][0]
+     bbox_x_end = box[1][0]
+@@ -59,11 +59,12 @@
+ 
+     word_box_list = []
+     word_box_content_list = []
++    word_box_conf_list = []
+     cn_size_list = []
+     cn_col_list = []
+ 
+     # Process words
+-    for word, word_col, state in zip(word_list, word_col_list, state_list):
++    for word, word_col, state, word_conf in zip(word_list, word_col_list, state_list, word_conf_list):
+         if state == "cn":
+             if len(word_col) != 1:
+                 char_seq_length = (word_col[-1] - word_col[0] + 1) * cell_size
+@@ -71,11 +72,16 @@
+                 cn_size_list.append(char_size)
+             cn_col_list += word_col
+             word_box_content_list += word
++            word_box_conf_list += word_conf
+         else:
+-            cell_start = bbox_start + int(word_col[0] * cell_size)
+-            cell_end = bbox_start + int((word_col[-1] + 1) * cell_size)
++            cell_start = bbox_start + int((word_col[0] - 2) * cell_size)
++            cell_end = bbox_start + int((word_col[-1] + 1.5) * cell_size)
++            cell_start = max(cell_start, 0)
+             word_box_list.append(create_box(cell_start, cell_end))
+             word_box_content_list.append("".join(word))
++            #print("".join(word), word_conf)
++            #word_box_conf_list += word_conf
++            word_box_conf_list.append(word_conf)
+ 
+     if len(cn_col_list) != 0:
+         avg_char_size = np.mean(cn_size_list) if cn_size_list else bbox_size / len(rec_str)
+@@ -86,7 +92,7 @@
+             word_box_list.append(create_box(cell_start, cell_end))
+ 
+     word_box_list = sort_boxes(word_box_list, y_thresh=12)
+-    return word_box_content_list, word_box_list
++    return word_box_content_list, word_box_list, word_box_conf_list
+ 
+ 
+ def sort_boxes(boxes, y_thresh=10):
+--- a/paddlex/inference/pipelines/ocr/pipeline.py
++++ b/paddlex/inference/pipelines/ocr/pipeline.py
+@@ -390,6 +390,7 @@
+                 for res in results:
+                     res["text_word"] = []
+                     res["text_word_region"] = []
++                    res["text_word_conf"] = []
+ 
+             indices = list(range(len(doc_preprocessor_images)))
+             indices = [idx for idx in indices if len(dt_polys_list[idx]) > 0]
+@@ -454,7 +455,7 @@
+                         rec_res = sub_img_info_list[sno]["rec_res"]
+                         if rec_res["rec_score"] >= text_rec_score_thresh:
+                             if return_word_box:
+-                                word_box_content_list, word_box_list = cal_ocr_word_box(
++                                word_box_content_list, word_box_list, word_box_conf_list = cal_ocr_word_box(
+                                     rec_res["rec_text"][0],
+                                     dt_polys[sno],
+                                     rec_res["rec_text"][1],
+@@ -462,6 +463,7 @@
+                                 res["text_word"].append(word_box_content_list)
+                                 res["text_word_region"].append(word_box_list)
+                                 res["rec_texts"].append(rec_res["rec_text"][0])
++                                res["text_word_conf"].append(word_box_conf_list)
+                             else:
+                                 res["rec_texts"].append(rec_res["rec_text"])
+                             res["rec_scores"].append(rec_res["rec_score"])

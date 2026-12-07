@@ -1,0 +1,32 @@
+# UniT with Qwen3-VL-8B-Instruct prompts, no CW-CFG, no V-TTG (Table 3 '+ Qwen3-VL').
+init:
+  seed: 42
+
+data:
+  val:
+    eval_lq_path: /PATH/TO/Real-Text/LQ
+    eval_gt_path: /PATH/TO/Real-Text/HQ
+    num_inference_steps: 40
+    guidance_scale: 1.0          # plain CFG scale when use_stcfg is false (1.0 = no CFG, UniT's default)
+    vlm_model: Qwen/Qwen3-VL-8B-Instruct   # HF id or local path; writes the initial prompt and judges text regions for V-TTG
+    # vlm_device: cuda:1          # optional: put the VLM on a second GPU (needed on 48 GB cards)
+
+    # CW-CFG (Sec. 4.1)
+    use_stcfg: false
+    stcfg_scale_text: 7.5        # s_text
+    stcfg_scale_base: 1.0        # s_base
+    stcfg_blur_kernel: 5         # k_blur
+
+    # OCR backend: testr (UniT built-in TSM) or paddleocr (PP-OCRv5, needs the paddlex patch)
+    det_model: testr
+
+ckpt:
+  sd3_path: weights/stable-diffusion-3.5-medium
+  dit_path: weights/unit_ckpt/dit
+  tsm_path: weights/unit_ckpt/tsm.pt
+
+train:
+  model: [transformer, ts_module]   # read by model_unit/transformer_sd3.py (upstream UniT); leave as is
+
+save:
+  output_dir: outputs/unit_qwen3_realtext
