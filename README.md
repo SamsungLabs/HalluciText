@@ -1,6 +1,7 @@
 # HalluciText: Mitigating Text Hallucinations in Diffusion-Based Image Restoration (NeurIPS 2026)
 
 [![NeurIPS](https://img.shields.io/badge/NeurIPS-2026-4b44ce.svg)](https://neurips.cc/virtual/2026/loc/paris/poster/155031)
+[![Project Page](https://img.shields.io/badge/Project-Page-blue.svg)](https://hallucitext.github.io/)
 
 ## 📰 News
 - 🎉 **HalluciText** has been accepted to **NeurIPS 2026**!
